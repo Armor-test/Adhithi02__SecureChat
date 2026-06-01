@@ -4,16 +4,12 @@ const jwt = require('jsonwebtoken');
 const speakeasy = require('speakeasy');
 const passport = require('passport');
 const LocalStrategy = require('passport-local').Strategy;
-const { generateKeyPair } = require('crypto');
-const { promisify } = require('util');
 const User = require('../models/User');
 const ThreatLog = require('../models/ThreatLog');
 const threatEngine = require('../services/threatEngine');
 const { getRedis } = require('../services/redis');
 const { loginLimiter, registerLimiter } = require('../middleware/rateLimiter');
 const authMiddleware = require('../middleware/auth');
-
-const generateKeyPairAsync = promisify(generateKeyPair);
 
 const router = express.Router();
 
@@ -49,7 +45,6 @@ router.post('/register', registerLimiter, async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
-    // Validate required fields
     if (!username || !email || !password) {
       return res.status(400).json({
         error: {
@@ -60,7 +55,6 @@ router.post('/register', registerLimiter, async (req, res) => {
       });
     }
 
-    // Check uniqueness
     const existingEmail = await User.findOne({ email: email.toLowerCase() });
     if (existingEmail) {
       return res.status(400).json({
@@ -83,37 +77,36 @@ router.post('/register', registerLimiter, async (req, res) => {
       });
     }
 
-    // Hash password
     const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(password, salt);
 
-    // Generate RSA key pair (server-side)
-    const { publicKey, privateKey } = await generateKeyPairAsync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
-
-    // Create user
     const user = await User.create({
       username,
       email: email.toLowerCase(),
       passwordHash,
       salt,
-      publicKey,
     });
 
-    // Sign token
     const token = jwt.sign(
       { id: user._id, username: user.username, role: user.role },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
     );
 
+    const refreshToken = jwt.sign(
+      { id: user._id },
+      process.env.REFRESH_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    const redis = getRedis();
+    await redis.setex(`session:${user._id}`, 24 * 60 * 60, token);
+    await redis.setex(`refresh:${user._id}`, 7 * 24 * 60 * 60, refreshToken);
+
     return res.json({
+      success: true,
       token,
-      publicKey,
-      privateKey,
+      refreshToken,
       user: {
         id: user._id.toString(),
         username: user.username,
