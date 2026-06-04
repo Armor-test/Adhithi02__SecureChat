@@ -230,24 +230,7 @@ export default function ChatPage() {
         </div>
       )}
 
-      <header className="border-b border-green-900/40 px-4 py-3 flex items-center justify-between bg-gray-900/50">
-        <div className="flex items-center gap-3">
-          <svg className="w-6 h-6 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-          <span className="font-mono text-green-400 tracking-widest uppercase text-sm">SecureChat</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-xs font-mono text-gray-500">{user?.username}</span>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="text-xs font-mono text-red-500/80 uppercase hover:text-red-400"
-          >
-            Logout
-          </button>
-        </div>
-      </header>
+      {/* Removed redundant ChatPage internal header — global navbar handles it */}
 
       <div className="flex flex-1 overflow-hidden">
         {/* Left sidebar — contacts */}

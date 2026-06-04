@@ -35,36 +35,55 @@ router.put('/me/keys', async (req, res) => {
     }
 
     const user = await User.findById(req.user._id);
+
     if (!user) {
       return res.status(404).json({
-        error: { code: 'NOT_FOUND', message: 'User not found.', status: 404 },
+        error: {
+          code: 'NOT_FOUND',
+          message: 'User not found.',
+          status: 404,
+        },
       });
     }
 
     user.publicKey = publicKey.trim();
     user.signingPublicKey = signingPublicKey.trim();
+
     await user.save();
 
-    return res.json({ success: true });
+    return res.json({
+      success: true,
+      message: 'Public keys updated successfully.',
+    });
   } catch (err) {
     console.error('Update keys error:', err.message);
+
     return res.status(500).json({
-      error: { code: 'SERVER_ERROR', message: 'Failed to update keys.', status: 500 },
+      error: {
+        code: 'SERVER_ERROR',
+        message: 'Failed to update keys.',
+        status: 500,
+      },
     });
   }
 });
 
 // ─── GET /api/users/active ──────────────────────────────────────────────────
+// Used by SOC dashboard to display currently connected users.
 router.get('/active', async (req, res) => {
   try {
     const activeMap = getActiveUsers();
     const users = [];
 
     for (const [userId, info] of activeMap) {
-      const user = await User.findById(userId).select('publicKey username').lean();
+      const user = await User.findById(userId)
+        .select('username publicKey')
+        .lean();
+
       if (!user) continue;
 
       let keyFingerprint = '';
+
       if (user.publicKey) {
         keyFingerprint = crypto
           .createHash('sha256')
@@ -75,43 +94,65 @@ router.get('/active', async (req, res) => {
 
       users.push({
         id: userId,
-        username: info.username,
-        sessionId: info.socketId,
-        connectedAt: info.connectedAt,
+        userId,
+        username: info.username || user.username || 'Unknown User',
+        sessionId: info.socketId || info.sessionId || '',
+        fingerprint: keyFingerprint,
         keyFingerprint,
+        connectedAt: info.connectedAt || '',
       });
     }
 
-    return res.json({ users });
+    return res.json({
+      success: true,
+      users,
+    });
   } catch (err) {
     console.error('Active users error:', err.message);
+
     return res.status(500).json({
-      error: { code: 'SERVER_ERROR', message: 'Failed to fetch active users.', status: 500 },
+      error: {
+        code: 'SERVER_ERROR',
+        message: 'Failed to fetch active users.',
+        status: 500,
+      },
     });
   }
 });
 
 // ─── GET /api/users/:id/keys ────────────────────────────────────────────────
+// Used by encrypted chat to fetch recipient public encryption/signing keys.
 router.get('/:id/keys', async (req, res) => {
   try {
     const user = await User.findById(req.params.id)
       .select('publicKey signingPublicKey')
       .lean();
+
     if (!user) {
       return res.status(404).json({
-        error: { code: 'NOT_FOUND', message: 'User not found.', status: 404 },
+        error: {
+          code: 'NOT_FOUND',
+          message: 'User not found.',
+          status: 404,
+        },
       });
     }
 
     return res.json({
+      success: true,
       userId: req.params.id,
-      publicKey: user.publicKey,
+      publicKey: user.publicKey || '',
       signingPublicKey: user.signingPublicKey || '',
     });
   } catch (err) {
     console.error('Get keys error:', err.message);
+
     return res.status(500).json({
-      error: { code: 'SERVER_ERROR', message: 'Failed to fetch keys.', status: 500 },
+      error: {
+        code: 'SERVER_ERROR',
+        message: 'Failed to fetch keys.',
+        status: 500,
+      },
     });
   }
 });
