@@ -42,6 +42,16 @@ export default function MessageBubble({ message, verified, own, onShowRaw }) {
           {message.timestamp ? new Date(message.timestamp).toLocaleTimeString() : ''}
           <span className="ml-2 opacity-60">click for raw payload</span>
         </p>
+
+        <div className="flex flex-wrap gap-2 mt-3">
+          <span className="bg-blue-900/50 text-blue-300 text-[10px] px-2 py-0.5 rounded border border-blue-700/50">AES-256-GCM</span>
+          <span className="bg-purple-900/50 text-purple-300 text-[10px] px-2 py-0.5 rounded border border-purple-700/50">RSA-OAEP</span>
+          <span className="bg-indigo-900/50 text-indigo-300 text-[10px] px-2 py-0.5 rounded border border-indigo-700/50">ECDSA Signed</span>
+          <span className={`text-[10px] px-2 py-0.5 rounded border ${isVerified ? 'bg-green-900/50 text-green-300 border-green-700/50' : 'bg-red-900/50 text-red-300 border-red-700/50 animate-pulse'}`}>
+            {isVerified ? 'Signature Verified' : 'Signature Failed'}
+          </span>
+          <span className="bg-teal-900/50 text-teal-300 text-[10px] px-2 py-0.5 rounded border border-teal-700/50">Nonce OK</span>
+        </div>
       </button>
     </div>
   );

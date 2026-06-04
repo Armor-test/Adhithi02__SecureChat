@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import socket from '../../socket';
 
 const STEPS = [
     { id: 1, label: 'User A — Plaintext Message', color: '#22d3ee', side: 'left' },
@@ -16,9 +17,22 @@ export default function KeyExchangeViz() {
 
     useEffect(() => {
         const interval = setInterval(() => {
-            setActiveStep(prev => (prev + 1) % (STEPS.length + 2));
+            setActiveStep(prev => {
+                if (prev === 5) return 5; // wait for actual packet
+                if (prev >= 6) return 0;
+                return prev + 1;
+            });
         }, 900);
         return () => clearInterval(interval);
+    }, []);
+
+    useEffect(() => {
+        const onPacket = () => {
+            setActiveStep(6); // Step 7: Message decrypted
+            setTimeout(() => setActiveStep(0), 3000);
+        };
+        socket.on('packet:logged', onPacket);
+        return () => socket.off('packet:logged', onPacket);
     }, []);
 
     // Packet travels on step 4 (index 4 = step 5)

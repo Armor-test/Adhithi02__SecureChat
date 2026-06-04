@@ -60,6 +60,7 @@ export const api = {
   getUserKeys: (userId) => request(`/api/users/${userId}/keys`),
   getMessages: (contactId, limit = 50) =>
     request(`/api/messages/${contactId}?limit=${limit}`),
+  reportThreat: (body) => request('/api/threats/report', { method: 'POST', body: JSON.stringify(body) }),
 };
 
 /** Stable device fingerprint for unknown-device detection (contract §3). */

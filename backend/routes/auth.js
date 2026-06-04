@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const speakeasy = require('speakeasy');
 const passport = require('passport');
 const LocalStrategy = require('passport-local').Strategy;
+const nodemailer = require('nodemailer');
 const User = require('../models/User');
 const ThreatLog = require('../models/ThreatLog');
 const threatEngine = require('../services/threatEngine');
@@ -12,6 +13,33 @@ const { loginLimiter, registerLimiter } = require('../middleware/rateLimiter');
 const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
+
+async function sendMfaEmail(email, otp) {
+  if (!process.env.SMTP_HOST) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`\n[DEV MODE] SMTP missing. OTP for ${email}: ${otp}\n`);
+      return;
+    }
+    throw new Error('SMTP not configured');
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT, 10) || 587,
+    secure: process.env.SMTP_PORT === '465',
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+
+  await transporter.sendMail({
+    from: process.env.SMTP_FROM || '"SecureChat" <noreply@securechat.local>',
+    to: email,
+    subject: 'Your SecureChat Login OTP',
+    text: `Your OTP for login is: ${otp}. It will expire in 5 minutes.`,
+  });
+}
 
 passport.use(
   new LocalStrategy({ usernameField: 'email', passwordField: 'password' }, async (email, password, done) => {
@@ -207,6 +235,18 @@ router.post('/login', loginLimiter, (req, res, next) => {
 
       const requiresMFA = !!user.totpSecret;
 
+      if (requiresMFA) {
+        try {
+          const otp = speakeasy.totp({ secret: user.totpSecret, encoding: 'base32' });
+          await sendMfaEmail(user.email, otp);
+        } catch (emailErr) {
+          console.error('Failed to send MFA email:', emailErr.message);
+          return res.status(500).json({
+            error: { code: 'SERVER_ERROR', message: 'Failed to send OTP email. Please ensure SMTP is configured correctly.', status: 500 },
+          });
+        }
+      }
+
       await logLoginAttempt({ userId: user._id, ip: req.ip, success: true, reason: 'ok' });
 
       return res.json({
@@ -249,6 +289,7 @@ router.post('/verify-otp', async (req, res) => {
       secret: user.totpSecret,
       encoding: 'base32',
       token: otp,
+      window: 10,
     });
 
     if (!verified) {

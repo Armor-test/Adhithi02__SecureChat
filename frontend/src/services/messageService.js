@@ -117,6 +117,13 @@ export async function receiveMessage(payload) {
           duration: 6000,
           style: { background: '#450a0a', color: '#fca5a5', border: '1px solid #ef4444' },
         });
+
+        api.reportThreat({
+          type: 'message-tamper',
+          severity: 'high',
+          metadata: { sender: from, timestamp },
+          blocked: false
+        }).catch(() => {});
       }
     } else {
       // Sender has no signing key on file (legacy account) — decrypt only

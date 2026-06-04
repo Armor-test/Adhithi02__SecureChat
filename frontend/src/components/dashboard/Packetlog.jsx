@@ -9,19 +9,19 @@ export default function PacketLog() {
     const [logs, setLogs] = useState([]);
 
     useEffect(() => {
-        const addLog = ({ from, to, timestamp }) => {
+        const addLog = ({ from, to, timestamp, algorithm, signed, verified, ciphertextPreview, noncePreview }) => {
             const time = timestamp ? new Date(timestamp).toLocaleTimeString('en-US', { hour12: false }) : ts();
-            const f = from ? String(from).slice(0, 12) : 'ANON';
-            const t = to ? String(to).slice(0, 12) : 'ANON';
-            const line = `[${time}] ${f} → ${t}  [AES-256-GCM] [SIGNED] [VERIFIED]`;
+            const f = from ? String(from).slice(0, 8) : 'ANON';
+            const t = to ? String(to).slice(0, 8) : 'ANON';
+            const alg = algorithm || 'AES-256-GCM';
+            const sgn = signed ? 'SIGNED' : '';
+            const line = `[${time}] ${f} → ${t} [${alg}] [${sgn}] [CLIENT VERIFIED] CTX:${ciphertextPreview || '...'} NCE:${noncePreview || '...'}`;
             setLogs(prev => [line, ...prev].slice(0, 30));
         };
 
-        socket.on('message:sent', addLog);
-        socket.on('message:new', addLog);
+        socket.on('packet:logged', addLog);
         return () => {
-            socket.off('message:sent', addLog);
-            socket.off('message:new', addLog);
+            socket.off('packet:logged', addLog);
         };
     }, []);
 

@@ -5,7 +5,12 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "stubs": "node stubs.js"
+    "stubs": "node stubs.js",
+    "eval:crypto": "node ../evaluation/crypto_benchmark.js",
+    "eval:attack": "node ../evaluation/attack_test.js",
+    "eval:latency": "node ../evaluation/latency_test.js",
+    "eval:load": "node ../evaluation/load_test.js",
+    "eval:all": "npm run eval:crypto && npm run eval:attack && npm run eval:latency && npm run eval:load"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

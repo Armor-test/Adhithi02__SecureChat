@@ -64,11 +64,18 @@ router.post('/', messageLimiter, async (req, res) => {
       });
 
       // Notify admin room
-      io.to('admin').emit('message:sent', {
+      const packetEvent = {
         from: req.user._id.toString(),
         to,
         timestamp: message.timestamp.toISOString(),
-      });
+        algorithm: "AES-256-GCM",
+        signed: true,
+        verified: "client-side",
+        ciphertextPreview: ciphertext.substring(0, 16) + '...',
+        noncePreview: nonce.substring(0, 8) + '...'
+      };
+      io.to('admin').emit('packet:logged', packetEvent);
+      io.emit('packet:logged', packetEvent);
     }
 
     return res.json({

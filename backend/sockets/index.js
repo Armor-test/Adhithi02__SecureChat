@@ -2,6 +2,7 @@ const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const threatEngine = require('../services/threatEngine');
+const Message = require('../models/Message');
 
 /** Map<userId, { socketId, username, connectedAt }> */
 const activeUsers = new Map();
@@ -101,11 +102,43 @@ function initSocket(server, app) {
     });
 
     // Message relay via socket
-    socket.on('message:send', (payload) => {
-      if (!payload || !payload.to || !payload.ciphertext) return;
+    socket.on('message:send', async (payload) => {
+      if (!payload || !payload.to || !payload.ciphertext || !payload.iv || !payload.encryptedAESKey || !payload.signature || !payload.nonce) return;
+
+      const ip = socket.handshake.address || 'unknown';
+      const isReplay = await threatEngine.checkReplay(payload.nonce, ip);
+      
+      if (isReplay) {
+        return; // Drop message, threatEngine already emitted 'threat:detected'
+      }
+
+      let messageRecord;
+      try {
+        messageRecord = await Message.create({
+          from: userId,
+          to: payload.to,
+          ciphertext: payload.ciphertext,
+          iv: payload.iv,
+          encryptedAESKey: payload.encryptedAESKey,
+          signature: payload.signature,
+          nonce: payload.nonce,
+        });
+      } catch (err) {
+        if (err.code === 11000 && err.keyPattern && err.keyPattern.nonce) {
+           await threatEngine.emit({
+             type: 'replay-attack',
+             severity: 'high',
+             sourceIp: ip,
+             userId,
+             metadata: { nonce: payload.nonce },
+             blocked: true
+           });
+        }
+        return;
+      }
 
       const message = {
-        id: uuidv4(),
+        id: messageRecord._id.toString(),
         from: userId,
         to: payload.to,
         ciphertext: payload.ciphertext,
@@ -113,7 +146,7 @@ function initSocket(server, app) {
         encryptedAESKey: payload.encryptedAESKey,
         signature: payload.signature,
         nonce: payload.nonce,
-        timestamp: new Date().toISOString(),
+        timestamp: messageRecord.timestamp.toISOString(),
       };
 
       // Deliver encrypted message to recipient only
@@ -124,12 +157,16 @@ function initSocket(server, app) {
         from: userId,
         to: payload.to,
         timestamp: message.timestamp,
+        algorithm: "AES-256-GCM",
+        signed: true,
+        verified: "client-side",
+        ciphertextPreview: payload.ciphertext.substring(0, 16) + '...',
+        noncePreview: payload.nonce.substring(0, 8) + '...'
       };
 
-      io.to('admin').emit('message:sent', packetEvent);
-
+      io.to('admin').emit('packet:logged', packetEvent);
       // Also emit globally so PacketLog works during demo even if dashboard user is not admin
-      io.emit('message:sent', packetEvent);
+      io.emit('packet:logged', packetEvent);
     });
 
     // Disconnect

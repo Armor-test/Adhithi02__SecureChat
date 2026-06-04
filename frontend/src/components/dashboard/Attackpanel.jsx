@@ -26,6 +26,18 @@ const ATTACKS = [
         color: 'amber',
         resultMsg: '6 failed login attempts from suspicious IP. IP flagged and rate limited.',
     },
+    {
+        key: 'unknown-device',
+        label: 'SIMULATE UNKNOWN DEVICE',
+        color: 'cyan',
+        resultMsg: 'Login from unrecognized device fingerprint. Verification required.',
+    },
+    {
+        key: 'session-hijack',
+        label: 'SIMULATE SESSION HIJACK',
+        color: 'fuchsia',
+        resultMsg: 'Session token presented from conflicting IP address. Session terminated.',
+    },
 ];
 
 const colorMap = {
@@ -33,6 +45,8 @@ const colorMap = {
     orange: 'border-orange-700 text-orange-400 hover:bg-orange-900/30 active:bg-orange-900/50',
     yellow: 'border-yellow-700 text-yellow-400 hover:bg-yellow-900/30 active:bg-yellow-900/50',
     amber: 'border-amber-700 text-amber-400 hover:bg-amber-900/30 active:bg-amber-900/50',
+    cyan: 'border-cyan-700 text-cyan-400 hover:bg-cyan-900/30 active:bg-cyan-900/50',
+    fuchsia: 'border-fuchsia-700 text-fuchsia-400 hover:bg-fuchsia-900/30 active:bg-fuchsia-900/50',
 };
 
 const resultBorder = {
@@ -40,6 +54,8 @@ const resultBorder = {
     orange: 'border-orange-800 bg-orange-900/20',
     yellow: 'border-yellow-800 bg-yellow-900/20',
     amber: 'border-amber-800 bg-amber-900/20',
+    cyan: 'border-cyan-800 bg-cyan-900/20',
+    fuchsia: 'border-fuchsia-800 bg-fuchsia-900/20',
 };
 
 const resultText = {
@@ -47,6 +63,8 @@ const resultText = {
     orange: 'text-orange-400',
     yellow: 'text-yellow-400',
     amber: 'text-amber-400',
+    cyan: 'text-cyan-400',
+    fuchsia: 'text-fuchsia-400',
 };
 
 export default function AttackPanel() {
@@ -79,7 +97,7 @@ export default function AttackPanel() {
                 <p className="text-xs font-mono text-gray-600 mt-1">Inject synthetic threat events for demonstration</p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
                 {ATTACKS.map(attack => (
                     <button
                         key={attack.key}

@@ -36,6 +36,20 @@ const payloads = {
     blocked: true,
     message: '6 failed login attempts from suspicious IP. IP flagged and rate limited.',
   },
+
+  'unknown-device': {
+    type: 'unknown-device',
+    severity: 'medium',
+    blocked: false,
+    message: 'Login from unrecognized device fingerprint. Verification required.',
+  },
+
+  'session-hijack': {
+    type: 'session-hijack',
+    severity: 'critical',
+    blocked: true,
+    message: 'Session token presented from conflicting IP address. Session terminated.',
+  },
 };
 
 function randomIp() {
@@ -44,7 +58,7 @@ function randomIp() {
 }
 
 // ─── POST /api/simulate/:attackType ─────────────────────────────────────────
-// Valid attackTypes: mitm, replay, tamper, bruteforce
+// Valid attackTypes: mitm, replay, tamper, bruteforce, unknown-device, session-hijack
 router.post('/:attackType', simulateLimiter, async (req, res) => {
   try {
     const { attackType } = req.params;

@@ -92,11 +92,46 @@ router.get('/stats', async (req, res) => {
       }
     }
 
+    const severityAgg = await ThreatLog.aggregate([
+      {
+        $group: {
+          _id: '$severity',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    
+    const bySeverity = { low: 0, medium: 0, high: 0, critical: 0 };
+    for (const entry of severityAgg) {
+      if (entry && entry._id) {
+        bySeverity[entry._id] = entry.count;
+      }
+    }
+
+    const timelineAgg = await ThreatLog.aggregate([
+      { $match: { timestamp: { $gte: twentyFourHoursAgo } } },
+      {
+        $group: {
+          _id: {
+            $dateToString: { format: "%Y-%m-%dT%H:00:00.000Z", date: "$timestamp" }
+          },
+          count: { $sum: 1 }
+        }
+      },
+      { $sort: { "_id": 1 } }
+    ]);
+    const timeline = timelineAgg.map(t => ({ time: t._id, count: t.count }));
+
+    const blockRate = total === 0 ? 0 : (blocked / total) * 100;
+
     const stats = {
       total,
       byType,
+      bySeverity,
       blocked,
+      blockRate,
       last24h,
+      timeline,
     };
 
     return res.json({
@@ -105,8 +140,11 @@ router.get('/stats', async (req, res) => {
       // Direct fields for existing/frontend fallback compatibility
       total,
       byType,
+      bySeverity,
       blocked,
+      blockRate,
       last24h,
+      timeline,
 
       // Nested object for dashboardService compatibility
       stats,
@@ -121,6 +159,32 @@ router.get('/stats', async (req, res) => {
         status: 500,
       },
     });
+  }
+});
+
+// ─── POST /api/threats/report ───────────────────────────────────────────────
+router.post('/report', async (req, res) => {
+  try {
+    const { type, severity, metadata, blocked } = req.body;
+    const threatEngine = require('../services/threatEngine');
+    
+    if (type !== 'message-tamper') {
+      return res.status(400).json({ success: false, error: 'Invalid threat type' });
+    }
+
+    const log = await threatEngine.emit({
+      type,
+      severity: severity || 'high',
+      sourceIp: req.ip,
+      userId: req.user._id,
+      metadata: metadata || {},
+      blocked: Boolean(blocked),
+    });
+
+    return res.json({ success: true, log });
+  } catch (err) {
+    console.error('Report threat error:', err.message);
+    return res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to report threat.', status: 500 } });
   }
 });
 
