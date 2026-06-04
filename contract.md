@@ -58,16 +58,15 @@ All requests/responses are `Content-Type: application/json`.
 {
   "username": "string",
   "email": "string",
-  "password": "string",
-  "publicKey": "string (base64 RSA spki)",
-  "signingPublicKey": "string (base64 ECDSA spki)"
+  "password": "string"
 }
 ```
 **Response `200`:**
 ```json
 {
   "token": "string (JWT)",
-  "refreshToken": "string",
+  "publicKey": "string (PEM)",
+  "privateKey": "string (PEM)",
   "user": {
     "id": "string",
     "username": "string",
@@ -76,7 +75,7 @@ All requests/responses are `Content-Type: application/json`.
   }
 }
 ```
-> Private keys are NEVER sent to or stored on the server. B generates keys client-side and sends only public keys.
+> Server generates RSA keys and returns the private key once. The private key is never stored on the server.
 
 ---
 
@@ -141,6 +140,7 @@ X-Device-Fingerprint: string
   "token": "string (new JWT)"
 }
 ```
+> Refresh token must match the token stored in Redis for the user.
 
 ---
 
@@ -180,8 +180,7 @@ X-Device-Fingerprint: string
 ```json
 {
   "userId": "string",
-  "publicKey": "string (base64 RSA spki)",
-  "signingPublicKey": "string (base64 ECDSA spki)"
+  "publicKey": "string (PEM)"
 }
 ```
 > B calls this to get a contact's public keys before sending a message.
@@ -248,7 +247,7 @@ X-Device-Fingerprint: string
   "threats": [
     {
       "id": "string",
-      "type": "brute-force | replay-attack | unknown-device | session-hijack | mitm | message-tamper",
+      "type": "brute-force | replay-attack | unknown-device | session-hijack | mitm | message-tamper | login-attempt",
       "severity": "low | medium | high | critical",
       "sourceIp": "string",
       "userId": "string | null",
@@ -274,7 +273,8 @@ X-Device-Fingerprint: string
     "unknown-device": 0,
     "session-hijack": 0,
     "mitm": 0,
-    "message-tamper": 0
+    "message-tamper": 0,
+    "login-attempt": 0
   },
   "blocked": 0,
   "last24h": 0
@@ -345,7 +345,7 @@ const socket = io("http://localhost:5000", {
 ```json
 {
   "id": "string",
-  "type": "brute-force | replay-attack | unknown-device | session-hijack | mitm | message-tamper",
+  "type": "brute-force | replay-attack | unknown-device | session-hijack | mitm | message-tamper | login-attempt",
   "severity": "low | medium | high | critical",
   "sourceIp": "string",
   "userId": "string | null",
@@ -388,7 +388,7 @@ const socket = io("http://localhost:5000", {
 ### User
 ```
 _id, username, email, passwordHash, role (user|admin),
-publicKey (string), signingPublicKey (string),
+salt (string), publicKey (string),
 devices: [{ fingerprint, userAgent, lastSeen, trusted }],
 totpSecret (string), createdAt
 ```
@@ -427,11 +427,11 @@ metadata (Mixed), timestamp, blocked (bool), createdAt
 |-----------|-------|----------|
 | RSA-OAEP + SHA-256 | Encrypt AES session key | 2048-bit |
 | AES-GCM | Encrypt message body | 256-bit, 12-byte IV |
-| ECDSA P-256 + SHA-256 | Sign messages | P-256 curve |
+| RSA-PSS + SHA-256 | Sign messages | 2048-bit |
 | bcrypt | Password hashing | saltRounds: 12 |
 | SHA-256 (HMAC) | Message integrity on server | — |
 
-> All asymmetric crypto runs client-side only (Web Crypto API). Server handles relay + nonce validation only.
+> RSA key generation happens server-side during registration. The private key is returned once and never stored.
 
 ---
 
@@ -491,6 +491,7 @@ All errors follow this shape:
 | Replay Attack | Same nonce seen twice within 60s | `nonce:{nonce}` TTL 60s | high | true |
 | Unknown Device | Fingerprint not in user's `devices[]` | DB check | medium | false |
 | Session Hijack | JWT used from different IP than login IP | `session-ip:{userId}` | critical | true |
+| Login Attempt | Any login attempt (success/failure) | N/A | low | false |
 
 ---
 
@@ -506,7 +507,8 @@ app.use(express.json());
 
 app.post('/api/auth/register', (req, res) => res.json({
   token: 'stub_token_123',
-  refreshToken: 'stub_refresh_123',
+  publicKey: 'stub_public_key',
+  privateKey: 'stub_private_key',
   user: { id: 'user_1', username: req.body.username, email: req.body.email, role: 'user' }
 }));
 
@@ -521,8 +523,7 @@ app.post('/api/auth/login', (req, res) => res.json({
 app.get('/api/users/active', (req, res) => res.json({ users: [] }));
 app.get('/api/users/:id/keys', (req, res) => res.json({
   userId: req.params.id,
-  publicKey: 'stub_public_key',
-  signingPublicKey: 'stub_signing_key'
+  publicKey: 'stub_public_key'
 }));
 app.get('/api/threats/recent', (req, res) => res.json({ threats: [] }));
 app.get('/api/threats/stats', (req, res) => res.json({
