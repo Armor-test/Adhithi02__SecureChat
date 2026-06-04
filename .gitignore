@@ -1,3 +1,11 @@
 venv/
 node_modules/
 .env
+.env
+backend/.env
+node_modules/
+backend\.env
+frontend/.env
+frontend\.env
+dist/
+build/
