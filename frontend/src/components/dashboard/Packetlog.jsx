@@ -5,7 +5,7 @@ function ts() {
     return new Date().toLocaleTimeString('en-US', { hour12: false });
 }
 
-export default function PacketLog() {
+export default function PacketLog({ embedded = false }) {
     const [logs, setLogs] = useState([]);
 
     useEffect(() => {
@@ -27,10 +27,14 @@ export default function PacketLog() {
 
     return (
         <div className="flex flex-col h-full">
-            <div className="flex items-center justify-between mb-3">
+            {embedded ? (
+              <p className="text-xs text-gray-600 mb-2">{logs.length} recent packets (max 30)</p>
+            ) : (
+              <div className="flex items-center justify-between mb-3">
                 <h2 className="text-xs font-mono tracking-widest text-gray-400 uppercase">Encrypted Packet Log</h2>
                 <span className="text-xs font-mono text-gray-600">{logs.length}/30</span>
-            </div>
+              </div>
+            )}
 
             <div
                 className="flex-1 overflow-y-auto bg-black/60 border border-gray-800 rounded p-3 custom-scroll"

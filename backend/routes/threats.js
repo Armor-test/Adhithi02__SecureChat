@@ -1,15 +1,45 @@
 const express = require('express');
 const ThreatLog = require('../models/ThreatLog');
 const authMiddleware = require('../middleware/auth');
+const requireAdmin = require('../middleware/requireAdmin');
 
 const router = express.Router();
 
 // All threat routes are protected
 router.use(authMiddleware);
 
+// ─── POST /api/threats/report ───────────────────────────────────────────────
+// Any authenticated user may report client-side tamper detection.
+router.post('/report', async (req, res) => {
+  try {
+    const { type, severity, metadata, blocked } = req.body;
+    const threatEngine = require('../services/threatEngine');
+
+    if (type !== 'message-tamper') {
+      return res.status(400).json({ success: false, error: 'Invalid threat type' });
+    }
+
+    const log = await threatEngine.emit({
+      type,
+      severity: severity || 'high',
+      sourceIp: req.ip,
+      userId: req.user._id,
+      metadata: metadata || {},
+      blocked: Boolean(blocked),
+    });
+
+    return res.json({ success: true, log });
+  } catch (err) {
+    console.error('Report threat error:', err.message);
+    return res.status(500).json({
+      error: { code: 'SERVER_ERROR', message: 'Failed to report threat.', status: 500 },
+    });
+  }
+});
+
 // ─── GET /api/threats/recent?limit=50 ───────────────────────────────────────
-// Used by SOC dashboard to display latest detected threats.
-router.get('/recent', async (req, res) => {
+// SOC dashboard — admin only.
+router.get('/recent', requireAdmin, async (req, res) => {
   try {
     let limit = parseInt(req.query.limit, 10) || 50;
 
@@ -55,8 +85,8 @@ router.get('/recent', async (req, res) => {
 });
 
 // ─── GET /api/threats/stats ─────────────────────────────────────────────────
-// Used by SOC dashboard stat cards and chart.
-router.get('/stats', async (req, res) => {
+// SOC dashboard — admin only.
+router.get('/stats', requireAdmin, async (req, res) => {
   try {
     const total = await ThreatLog.countDocuments();
     const blocked = await ThreatLog.countDocuments({ blocked: true });
@@ -159,32 +189,6 @@ router.get('/stats', async (req, res) => {
         status: 500,
       },
     });
-  }
-});
-
-// ─── POST /api/threats/report ───────────────────────────────────────────────
-router.post('/report', async (req, res) => {
-  try {
-    const { type, severity, metadata, blocked } = req.body;
-    const threatEngine = require('../services/threatEngine');
-    
-    if (type !== 'message-tamper') {
-      return res.status(400).json({ success: false, error: 'Invalid threat type' });
-    }
-
-    const log = await threatEngine.emit({
-      type,
-      severity: severity || 'high',
-      sourceIp: req.ip,
-      userId: req.user._id,
-      metadata: metadata || {},
-      blocked: Boolean(blocked),
-    });
-
-    return res.json({ success: true, log });
-  } catch (err) {
-    console.error('Report threat error:', err.message);
-    return res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Failed to report threat.', status: 500 } });
   }
 });
 

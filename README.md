@@ -1,66 +1,59 @@
 # SecureChat
 
-SecureChat is a research-grade, end-to-end encrypted real-time communication system augmented with a built-in Security Operations Center (SOC) dashboard. The system guarantees cryptographic confidentiality, message integrity, and sender authenticity while actively monitoring and mitigating network-level threats.
+End-to-end encrypted real-time chat with an integrated **Security Operations Center (SOC)** dashboard. Cryptography runs in the browser; the server relays ciphertext only and runs a live threat engine.
 
-## Key Features
+## Features
 
-1. **End-to-End Encryption (E2EE)**
-   - AES-256-GCM for message confidentiality.
-   - RSA-OAEP for secure session key exchange.
-   - ECDSA P-256 for cryptographic signatures and non-repudiation.
-2. **Real-time Threat SOC / SIEM**
-   - Active tracking of active users and network threat events.
-   - Packet logging and E2E visualization.
-3. **Advanced Threat Engine**
-   - Mitigates Replay Attacks, MITM, Message Tampering, Brute Force, Unknown Devices, and Session Hijacking.
-4. **MFA Authentication**
-   - JWT + TOTP verification for secure sessions.
+- **E2E**: AES-256-GCM, RSA-OAEP key wrap, ECDSA signatures, per-message nonces
+- **SOC**: Session map, threat feed, analytics, packet log, attack lab
+- **Live demos**: Attacks from chat (real wire + threat engine) and from admin SOC
+- **Auth**: JWT, refresh tokens, MFA (email OTP when SMTP configured)
 
-## Project Structure
+## Quick start
 
-- `frontend/` - React frontend (Vite + Socket.io-client)
-- `backend/` - Node.js backend (Express + Socket.io)
-- `evaluation/` - Automated scripts for performance and security benchmarking
+**Prerequisites:** Node 18+, MongoDB, Redis
 
-## Documentation
-
-The architecture, threat model, and evaluation methodologies are extensively documented for research paper inclusion:
-
-- [ARCHITECTURE.md](./ARCHITECTURE.md) - System design and cryptographic pipeline.
-- [THREAT_MODEL.md](./THREAT_MODEL.md) - Security posture and attack vector mitigation.
-- [EVALUATION.md](./EVALUATION.md) - Methodology for benchmarking.
-- [RESULTS.md](./RESULTS.md) - Expected performance and security results.
-- [IMPLEMENTATION_CHECKLIST.md](./IMPLEMENTATION_CHECKLIST.md) - Tasks implemented for the research release.
-
-## Getting Started
-
-### Prerequisites
-- Node.js (v18+)
-- MongoDB running on `localhost:27017`
-- Redis running on `localhost:6379`
-
-### Setup
-
-1. **Backend:**
 ```bash
+# Backend
 cd backend
 npm install
 cp .env.example .env
-# Edit .env to configure your SMTP and Secret keys
 npm run dev
-```
 
-2. **Frontend:**
-```bash
+# Frontend (new terminal)
 cd frontend
 npm install
 npm run dev
 ```
 
-### Evaluation Mode
-To run the evaluation benchmarking scripts:
+- App: `http://localhost:5173` (Vite default)
+- API: `http://localhost:5000`
+- Admin: `admin@securechat.local` / `Admin@1234` — OTP in backend console for `.local` emails
+
+## Demo & structure
+
+| Doc | Contents |
+|-----|----------|
+| [DEMO.md](./DEMO.md) | Step-by-step viva script |
+| [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) | Folder layout & APIs |
+| [CHANGELOG.md](./CHANGELOG.md) | What was added recently |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | System design |
+| [THREAT_MODEL.md](./THREAT_MODEL.md) | Attack mitigations |
+
+## Evaluation
+
 ```bash
 cd backend
 npm run eval:all
 ```
-Results will be generated in `evaluation/results/` as CSV files.
+
+CSV results: `evaluation/results/`
+
+## MFA
+
+Set `EMAIL_USER` / `EMAIL_PASS` (or SMTP vars) in `backend/.env`, or run:
+
+```bash
+cd backend
+npm run mfa:enable
+```

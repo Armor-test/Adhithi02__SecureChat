@@ -1,5 +1,8 @@
-export default function MessageBubble({ message, verified, own, onShowRaw }) {
+import { getClassificationStyle } from '../utils/classification.js';
+
+export default function MessageBubble({ message, verified, own, onShowRaw, classification }) {
   const isVerified = verified !== false;
+  const level = getClassificationStyle(classification || message.classification);
 
   return (
     <div className={`flex ${own ? 'justify-end' : 'justify-start'} mb-3`}>
@@ -8,10 +11,13 @@ export default function MessageBubble({ message, verified, own, onShowRaw }) {
         onClick={() => onShowRaw?.(message)}
         className={`max-w-[75%] text-left rounded-lg px-4 py-3 border font-mono text-sm transition-colors cursor-pointer
           ${own
-            ? 'bg-green-950/40 border-green-800/60 hover:border-green-600'
-            : 'bg-gray-900 border-gray-700 hover:border-gray-500'
+            ? `${level.bg} ${level.border}/60 hover:border-green-600`
+            : `bg-gray-900 ${level.border}/40 hover:border-gray-500`
           }`}
       >
+        <span className={`inline-block text-[9px] font-bold tracking-widest px-2 py-0.5 rounded border mb-2 ${level.border} ${level.text} ${level.bg}`}>
+          ▌ {level.label}
+        </span>
         <div className="flex items-center gap-2 mb-1.5">
           {isVerified ? (
             <svg className="w-4 h-4 text-green-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

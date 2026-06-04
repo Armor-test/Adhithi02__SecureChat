@@ -2,6 +2,8 @@
 
 *Note: The following represents typical expected performance metrics based on the evaluation suite. Actual results will vary depending on hardware, network conditions, and browser JS engine optimizations.*
 
+**Your measured run:** see `evaluation/results/crypto_results.csv` (regenerate with `cd backend && npm run eval:all` while the server is running).
+
 ## 1. Cryptographic Overhead
 The total overhead for the end-to-end cryptographic pipeline (AES encryption, RSA key wrapping, and ECDSA signing) is extremely low, ensuring real-time performance is not degraded.
 

@@ -75,7 +75,6 @@ router.post('/', messageLimiter, async (req, res) => {
         noncePreview: nonce.substring(0, 8) + '...'
       };
       io.to('admin').emit('packet:logged', packetEvent);
-      io.emit('packet:logged', packetEvent);
     }
 
     return res.json({

@@ -2,13 +2,17 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext.jsx';
-import { api, clearAuthToken } from '../services/api.js';
-import { getOwnKeys, hasOwnKeys, clearSession, clearContactKeys, getPublicKey } from '../crypto/keyStore.js';
+import { api } from '../services/api.js';
+import { getOwnKeys, hasOwnKeys, getPublicKey } from '../crypto/keyStore.js';
+import { ensureCryptoKeys } from '../services/cryptoSession.js';
 import { keyFingerprint } from '../crypto/utils.js';
 import { sendMessage, receiveMessage } from '../services/messageService.js';
 import { connectSocket, disconnectSocket, setMessageHandler } from '../socket.js';
 import MessageBubble from '../components/MessageBubble.jsx';
 import CryptoDemo from '../components/CryptoDemo.jsx';
+import LiveAttackDemo from '../components/LiveAttackDemo.jsx';
+import KeyVerifyModal from '../components/KeyVerifyModal.jsx';
+import { CLASSIFICATIONS } from '../utils/classification.js';
 
 function RawPayloadModal({ message, onClose }) {
   if (!message) return null;
@@ -60,6 +64,10 @@ export default function ChatPage() {
   const [rawModal, setRawModal] = useState(null);
   const [fingerprint, setFingerprint] = useState('');
   const [sessionId, setSessionId] = useState('');
+  const [classification, setClassification] = useState('UNCLASSIFIED');
+  const [showKeyVerify, setShowKeyVerify] = useState(false);
+  const [contactTrust, setContactTrust] = useState(null);
+  const [lastWirePayload, setLastWirePayload] = useState(null);
   const messagesEndRef = useRef(null);
   const selectedContactRef = useRef(null);
 
@@ -103,6 +111,11 @@ export default function ChatPage() {
         })
       );
       setMessages(decrypted);
+      const verifiedCount = decrypted.filter((m) => m.verified && !m.own).length;
+      const totalInbound = decrypted.filter((m) => !m.own).length;
+      setContactTrust(
+        totalInbound === 0 ? null : Math.round((verifiedCount / totalInbound) * 100)
+      );
     } catch (err) {
       console.error(err);
     }
@@ -114,15 +127,40 @@ export default function ChatPage() {
       return;
     }
 
+    let cancelled = false;
+
+    async function boot() {
+      const hadKeys = hasOwnKeys();
+      const keysReady = await ensureCryptoKeys();
+      if (cancelled || !keysReady) return;
+
+      if (!hadKeys && hasOwnKeys()) {
+        toast('New encryption keys generated for this browser session', {
+          icon: '🔐',
+          duration: 5000,
+        });
+      }
+
+      if (!hasOwnKeys()) {
+        toast.error('Encryption keys unavailable — please log in again');
+        navigate('/');
+        return;
+      }
+
+      initFingerprint();
+      loadContacts();
+    }
+
     async function initFingerprint() {
       const pubB64 = getPublicKey();
       if (pubB64) {
         setFingerprint(await keyFingerprint(pubB64));
       }
     }
-    initFingerprint();
+    boot();
 
     const socket = connectSocket({
+      role: user?.role,
       onMessage: (msg) => {
         const active = selectedContactRef.current;
         if (active?.id === msg.from) {
@@ -142,10 +180,10 @@ export default function ChatPage() {
       socket.on('connect', () => setSessionId(socket.id));
     }
 
-    loadContacts();
     const interval = setInterval(loadContacts, 15000);
 
     return () => {
+      cancelled = true;
       clearInterval(interval);
       disconnectSocket();
     };
@@ -176,12 +214,21 @@ export default function ChatPage() {
 
     setSending(true);
     try {
-      const payload = await sendMessage(selectedContact.id, draft.trim());
+      const payload = await sendMessage(selectedContact.id, draft.trim(), classification);
+      setLastWirePayload({
+        to: selectedContact.id,
+        ciphertext: payload.ciphertext,
+        iv: payload.iv,
+        encryptedAESKey: payload.encryptedAESKey,
+        signature: payload.signature,
+        nonce: payload.nonce,
+      });
       setMessages((prev) => [
         ...prev,
         {
           id: `local-${Date.now()}`,
           plaintext: draft.trim(),
+          classification: payload.classification || classification,
           verified: true,
           from: user.id,
           timestamp: payload.timestamp,
@@ -198,17 +245,8 @@ export default function ChatPage() {
   }
 
   async function handleLogout() {
-    try {
-      await api.logout();
-    } catch {
-      // proceed with local wipe even if server logout fails
-    }
-    clearSession();
-    clearContactKeys();
-    clearAuthToken();
-    disconnectSocket();
-    logout();
-    navigate('/');
+    await logout();
+    navigate('/', { replace: true, state: { loggedOut: true } });
   }
 
   return (
@@ -265,9 +303,30 @@ export default function ChatPage() {
         <main className="flex-1 flex flex-col min-w-0">
           {selectedContact ? (
             <>
-              <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/20">
-                <p className="font-mono text-sm text-green-400">{selectedContact.username}</p>
-                <p className="text-[10px] font-mono text-gray-600">E2E encrypted channel</p>
+              <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/20 flex flex-wrap items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <p className="font-mono text-sm text-green-400">{selectedContact.username}</p>
+                  <p className="text-[10px] font-mono text-gray-600">E2E encrypted channel</p>
+                </div>
+                {contactTrust !== null && (
+                  <span
+                    className={`text-[10px] font-mono px-2 py-1 rounded border ${
+                      contactTrust >= 100
+                        ? 'border-green-700 text-green-400 bg-green-950/40'
+                        : 'border-amber-700 text-amber-400 bg-amber-950/40'
+                    }`}
+                    title="Verified signature rate on inbound messages"
+                  >
+                    TRUST {contactTrust}%
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowKeyVerify(true)}
+                  className="text-[10px] font-mono px-2 py-1 border border-cyan-800 text-cyan-500 rounded hover:bg-cyan-950"
+                >
+                  Verify keys
+                </button>
               </div>
 
               <div className="flex-1 overflow-y-auto p-4">
@@ -277,13 +336,31 @@ export default function ChatPage() {
                     message={msg}
                     verified={msg.verified}
                     own={msg.own}
+                    classification={msg.classification}
                     onShowRaw={setRawModal}
                   />
                 ))}
                 <div ref={messagesEndRef} />
               </div>
 
-              <form onSubmit={handleSend} className="p-4 border-t border-gray-800 flex gap-2">
+              <form onSubmit={handleSend} className="p-4 border-t border-gray-800 flex flex-col gap-2">
+                <div className="flex flex-wrap gap-1">
+                  {CLASSIFICATIONS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setClassification(c.id)}
+                      className={`text-[9px] font-mono px-2 py-0.5 rounded border tracking-wider ${
+                        classification === c.id
+                          ? `${c.border} ${c.text} ${c.bg}`
+                          : 'border-gray-800 text-gray-600'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2">
                 <input
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -297,6 +374,7 @@ export default function ChatPage() {
                 >
                   Send
                 </button>
+                </div>
               </form>
             </>
           ) : (
@@ -332,11 +410,23 @@ export default function ChatPage() {
             </dl>
           </div>
 
+          <LiveAttackDemo
+            recipientId={selectedContact?.id}
+            recipientName={selectedContact?.username}
+            lastPayload={lastWirePayload}
+          />
           <CryptoDemo recipientId={selectedContact?.id} />
         </aside>
       </div>
 
       <RawPayloadModal message={rawModal} onClose={() => setRawModal(null)} />
+      {showKeyVerify && (
+        <KeyVerifyModal
+          fingerprint={selectedContact?.keyFingerprint || fingerprint}
+          username={selectedContact?.username || user?.username}
+          onClose={() => setShowKeyVerify(false)}
+        />
+      )}
     </div>
   );
 }

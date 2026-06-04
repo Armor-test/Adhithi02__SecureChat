@@ -39,3 +39,9 @@ The following items have been fully implemented to upgrade the SecureChat system
 - [x] Evaluation Methodology (`EVALUATION.md`)
 - [x] Expected Results (`RESULTS.md`)
 - [x] Root Level Guide (`README.md`)
+
+## Phase 8: Demo-ready polish
+- [x] Live attack lab in Chat (`LiveAttackDemo.jsx`, `routes/demo.js`, replay/tamper/MITM on wire)
+- [x] Session map geolocation (`geolocation.js`, `shareLocation.js`, `session:geo`)
+- [x] Full SOC demo (`POST /api/simulate/demo-all`), working Refresh, scrollable alert feed
+- [x] `DEMO.md`, `PROJECT_STRUCTURE.md`, `CHANGELOG.md`

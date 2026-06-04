@@ -22,10 +22,15 @@ SecureChat is a research-grade, end-to-end encrypted real-time communication sys
 - **Tamper Detection**: Clients verify ECDSA signatures and report failures to the backend API (`/api/threats/report`).
 - **Session Hijacking & Unknown Device**: Device fingerprints and IP heuristics monitor for anomalous login activity.
 
-### 4. SOC Dashboard
-- **React-based UI**: Consumes real-time `socket.io` events to visualize threats.
-- **Packet Log**: Monitors live encrypted traffic flow.
-- **Key Exchange Visualization**: Educates users on the 7-step cryptographic pipeline.
+### 4. SOC Dashboard (admin)
+- **Tabs**: Overview (session map), Threats (charts + scrollable alert feed), Traffic (packet log + tracer), Security lab (attack simulation).
+- **Real-time events**: `threat:detected`, `user:connected` / `user:geo-updated` / `user:disconnected`, `packet:logged`.
+- **Session map**: GPS (browser) or IP geolocation via `session:geo` and `services/geolocation.js`.
+- **Attack demos**: Admin `POST /api/simulate/:type` and `POST /api/simulate/demo-all`; live chat demos via `POST /api/demo/live/*` and real socket traffic.
+
+### 5. Chat client
+- **Live attack lab**: Replay, tamper, MITM, brute force, unknown device, session hijack (real engine / wire, not SOC-only stubs).
+- **Classification levels** embedded in encrypted payload; trust % and key-verify QR for fingerprints.
 
 ## Cryptographic Pipeline
 1. **User A** drafts a message.

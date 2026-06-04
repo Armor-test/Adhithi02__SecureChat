@@ -18,11 +18,11 @@
 
 ### 3. Replay Attacks
 - **Threat**: An attacker captures a valid encrypted message and resends it later to duplicate the action.
-- **Mitigation**: The backend threat engine stores recently seen nonces/packet IDs. Duplicate nonces are flagged as `replay-attack` and blocked.
+- **Mitigation**: Nonces are stored in Redis (`nonce:{nonce}`, 60s TTL) and MongoDB (unique index). Duplicates emit `replay-attack`, block delivery, and notify the sender via `message:rejected`. Live demo: Chat **Replay** after sending a message.
 
 ### 4. Credential Stuffing / Brute Force
 - **Threat**: Automated guessing of user passwords.
-- **Mitigation**: The backend limits login attempts per IP. After a threshold (e.g., 6 attempts), the IP is flagged (`brute-force`) and rate-limited. Passwords are hashed with bcrypt.
+- **Mitigation**: Redis tracks failed logins per IP (`fails:{ip}`). After **more than 5** failures in 5 minutes, the IP is flagged (`brute-force`) and rate-limited. Passwords use bcrypt. Live demo: Chat **Brute force** button or failed login attempts.
 
 ### 5. Session Hijacking
 - **Threat**: An attacker steals a JWT and attempts to use it from a different location.

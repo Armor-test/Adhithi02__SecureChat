@@ -1,18 +1,31 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
 const threatEngine = require('../services/threatEngine');
 const Message = require('../models/Message');
+const { getClientIp, lookupIp, buildGeoPayload } = require('../services/geolocation');
 
-/** Map<userId, { socketId, username, connectedAt }> */
+/** Map<userId, session info + optional geo> */
 const activeUsers = new Map();
 
-/**
- * Initialise Socket.io on the HTTP server.
- * @param {import('http').Server} server
- * @param {import('express').Express} app
- * @returns {import('socket.io').Server}
- */
+function emitUserToAdmin(io, event, payload) {
+  io.to('admin').emit(event, payload);
+}
+
+function publicSession(userId, entry) {
+  return {
+    userId,
+    username: entry.username,
+    sessionId: entry.socketId || entry.sessionId,
+    connectedAt: entry.connectedAt,
+    lat: entry.lat ?? null,
+    lng: entry.lng ?? null,
+    city: entry.city ?? '',
+    country: entry.country ?? '',
+    geoSource: entry.geoSource ?? null,
+    region: entry.region ?? '',
+  };
+}
+
 function initSocket(server, app) {
   const io = new Server(server, {
     cors: {
@@ -21,95 +34,111 @@ function initSocket(server, app) {
     },
   });
 
-  // Make io accessible inside routes like routes/simulate.js
   if (app) {
     app.set('io', io);
     app.locals.io = io;
     app.locals.activeUsers = activeUsers;
   }
 
-  // Optional global fallback
   global.io = io;
   global.activeUsers = activeUsers;
 
-  // Initialise threat engine with io
   threatEngine.init(io);
 
-  // JWT auth middleware on handshake
   io.use((socket, next) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
-
-    if (!token) {
-      return next(new Error('Authentication required'));
-    }
+    if (!token) return next(new Error('Authentication required'));
 
     try {
       const payload = jwt.verify(token, process.env.JWT_SECRET);
-
       socket.userId = payload.id;
       socket.username = payload.username;
       socket.role = payload.role;
-
       next();
-    } catch (err) {
+    } catch {
       return next(new Error('Invalid or expired token'));
     }
   });
 
-  io.on('connection', (socket) => {
+  io.on('connection', async (socket) => {
     const { userId, username, role } = socket;
+    const clientIp = getClientIp(socket);
 
-    // Join personal room
     socket.join(`user:${userId}`);
-
-    // Admin room
     if (role === 'admin') {
       socket.join('admin');
     }
 
     const connectedAt = new Date().toISOString();
 
-    // Track active user
-    activeUsers.set(userId, {
+    const entry = {
       userId,
       socketId: socket.id,
       sessionId: socket.id,
       username,
       connectedAt,
+      clientIp,
+    };
+
+    activeUsers.set(userId, entry);
+
+    emitUserToAdmin(io, 'user:connected', publicSession(userId, entry));
+
+    // IP-based geo (works on public IPs; localhost needs browser GPS via session:geo)
+    lookupIp(clientIp).then((geo) => {
+      if (!geo) return;
+      const current = activeUsers.get(userId);
+      if (!current) return;
+      Object.assign(current, buildGeoPayload(geo));
+      emitUserToAdmin(io, 'user:geo-updated', publicSession(userId, current));
     });
 
-    // Notify dashboard/admin listeners
-    io.to('admin').emit('user:connected', {
-      userId,
-      username,
-      sessionId: socket.id,
-      connectedAt,
+    socket.on('session:geo', (payload) => {
+      if (!payload || typeof payload.lat !== 'number' || typeof payload.lng !== 'number') return;
+
+      const current = activeUsers.get(userId);
+      if (!current) return;
+
+      Object.assign(current, {
+        lat: payload.lat,
+        lng: payload.lng,
+        city: payload.city || current.city || '',
+        country: payload.country || current.country || '',
+        geoSource: payload.source || 'gps',
+        region: [payload.city, payload.country].filter(Boolean).join(', ') || 'GPS location',
+      });
+
+      emitUserToAdmin(io, 'user:geo-updated', publicSession(userId, current));
     });
 
-    // Also emit globally so dashboard works even if user is not admin
-    io.emit('user:connected', {
-      userId,
-      username,
-      sessionId: socket.id,
-      connectedAt,
-    });
-
-    // Admin join event for dashboard
     socket.on('admin:join', () => {
       if (socket.role === 'admin') {
         socket.join('admin');
       }
     });
 
-    // Message relay via socket
     socket.on('message:send', async (payload) => {
-      if (!payload || !payload.to || !payload.ciphertext || !payload.iv || !payload.encryptedAESKey || !payload.signature || !payload.nonce) return;
+      if (
+        !payload ||
+        !payload.to ||
+        !payload.ciphertext ||
+        !payload.iv ||
+        !payload.encryptedAESKey ||
+        !payload.signature ||
+        !payload.nonce
+      ) {
+        return;
+      }
 
-      const ip = socket.handshake.address || 'unknown';
+      const ip = clientIp || 'unknown';
       const isReplay = await threatEngine.checkReplay(payload.nonce, ip);
-      
       if (isReplay) {
-        return; // Drop message, threatEngine already emitted 'threat:detected'
+        socket.emit('message:rejected', {
+          reason: 'replay-attack',
+          nonce: payload.nonce,
+          blocked: true,
+        });
+        return;
       }
 
       let messageRecord;
@@ -125,14 +154,19 @@ function initSocket(server, app) {
         });
       } catch (err) {
         if (err.code === 11000 && err.keyPattern && err.keyPattern.nonce) {
-           await threatEngine.emit({
-             type: 'replay-attack',
-             severity: 'high',
-             sourceIp: ip,
-             userId,
-             metadata: { nonce: payload.nonce },
-             blocked: true
-           });
+          await threatEngine.emit({
+            type: 'replay-attack',
+            severity: 'high',
+            sourceIp: ip,
+            userId,
+            metadata: { nonce: payload.nonce },
+            blocked: true,
+          });
+          socket.emit('message:rejected', {
+            reason: 'replay-attack',
+            nonce: payload.nonce,
+            blocked: true,
+          });
         }
         return;
       }
@@ -149,49 +183,31 @@ function initSocket(server, app) {
         timestamp: messageRecord.timestamp.toISOString(),
       };
 
-      // Deliver encrypted message to recipient only
       io.to(`user:${payload.to}`).emit('message:new', message);
 
-      // Notify dashboard/admin room for packet log
       const packetEvent = {
         from: userId,
         to: payload.to,
         timestamp: message.timestamp,
-        algorithm: "AES-256-GCM",
+        algorithm: 'AES-256-GCM',
         signed: true,
-        verified: "client-side",
-        ciphertextPreview: payload.ciphertext.substring(0, 16) + '...',
-        noncePreview: payload.nonce.substring(0, 8) + '...'
+        verified: 'client-side',
+        ciphertextPreview: `${payload.ciphertext.substring(0, 16)}...`,
+        noncePreview: `${payload.nonce.substring(0, 8)}...`,
       };
 
       io.to('admin').emit('packet:logged', packetEvent);
-      // Also emit globally so PacketLog works during demo even if dashboard user is not admin
-      io.emit('packet:logged', packetEvent);
     });
 
-    // Disconnect
     socket.on('disconnect', () => {
       activeUsers.delete(userId);
-
-      const disconnectPayload = {
-        userId,
-        username,
-      };
-
-      io.to('admin').emit('user:disconnected', disconnectPayload);
-
-      // Also emit globally for dashboard demo
-      io.emit('user:disconnected', disconnectPayload);
+      emitUserToAdmin(io, 'user:disconnected', { userId, username });
     });
   });
 
   return io;
 }
 
-/**
- * Get the active users map.
- * @returns {Map<string, {userId: string, socketId: string, sessionId: string, username: string, connectedAt: string}>}
- */
 function getActiveUsers() {
   return activeUsers;
 }

@@ -25,7 +25,9 @@ app.post('/api/auth/login', (req, res) => res.json({
 
 app.post('/api/auth/verify-otp', (req, res) => res.json({
   token: 'stub_token_new',
+  refreshToken: 'stub_refresh_new',
   verified: true,
+  user: { id: 'user_1', username: 'stubuser', email: 'admin@securechat.local', role: 'admin' },
 }));
 
 app.post('/api/auth/refresh', (req, res) => res.json({
@@ -35,6 +37,11 @@ app.post('/api/auth/refresh', (req, res) => res.json({
 app.post('/api/auth/logout', (req, res) => res.json({ success: true }));
 
 // ─── USERS ───────────────────────────────────────────────────────────────────
+app.get('/api/users/me', (req, res) => res.json({
+  success: true,
+  user: { id: 'user_1', username: 'stubuser', email: 'stub@test.local', role: 'admin' },
+}));
+
 app.get('/api/users/active', (req, res) => res.json({ users: [] }));
 
 app.get('/api/users/:id/keys', (req, res) => res.json({

@@ -1,12 +1,13 @@
 const express = require('express');
 const threatEngine = require('../services/threatEngine');
 const authMiddleware = require('../middleware/auth');
+const requireAdmin = require('../middleware/requireAdmin');
 const { simulateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
-// All simulation routes are protected
-router.use(authMiddleware);
+// Attack simulation is admin-only (SOC demo tooling)
+router.use(authMiddleware, requireAdmin);
 
 const payloads = {
   mitm: {
@@ -56,6 +57,72 @@ function randomIp() {
   const r = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
   return `${r(1, 255)}.${r(0, 255)}.${r(0, 255)}.${r(1, 254)}`;
 }
+
+const DEMO_ORDER = [
+  'mitm',
+  'replay',
+  'tamper',
+  'bruteforce',
+  'unknown-device',
+  'session-hijack',
+];
+
+// ─── POST /api/simulate/demo-all ────────────────────────────────────────────
+// Runs all six attack demos in sequence (one request — good for viva presentations)
+router.post('/demo-all', simulateLimiter, async (req, res) => {
+  try {
+    const threats = [];
+
+    for (const attackType of DEMO_ORDER) {
+      const payload = payloads[attackType];
+      if (!payload) continue;
+
+      const sourceIp = randomIp();
+      const log = await threatEngine.emit({
+        type: payload.type,
+        severity: payload.severity,
+        blocked: payload.blocked,
+        sourceIp,
+        userId: req.user._id,
+        metadata: {
+          simulated: true,
+          attackType,
+          message: payload.message,
+          demoBatch: true,
+        },
+      });
+
+      threats.push({
+        id: log._id ? log._id.toString() : log.id,
+        type: log.type,
+        severity: log.severity,
+        sourceIp: log.sourceIp,
+        attackType,
+        timestamp: log.timestamp
+          ? new Date(log.timestamp).toISOString()
+          : new Date().toISOString(),
+        blocked: Boolean(log.blocked),
+        message: payload.message,
+        metadata: log.metadata,
+      });
+    }
+
+    return res.json({
+      success: true,
+      count: threats.length,
+      threats,
+    });
+  } catch (err) {
+    console.error('Demo-all simulate error:', err.message);
+    return res.status(500).json({
+      error: {
+        code: 'SERVER_ERROR',
+        message: 'Full demo simulation failed.',
+        status: 500,
+      },
+    });
+  }
+});
 
 // ─── POST /api/simulate/:attackType ─────────────────────────────────────────
 // Valid attackTypes: mitm, replay, tamper, bruteforce, unknown-device, session-hijack

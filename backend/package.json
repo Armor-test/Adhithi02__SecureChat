@@ -10,7 +10,8 @@
     "eval:attack": "node ../evaluation/attack_test.js",
     "eval:latency": "node ../evaluation/latency_test.js",
     "eval:load": "node ../evaluation/load_test.js",
-    "eval:all": "npm run eval:crypto && npm run eval:attack && npm run eval:latency && npm run eval:load"
+    "eval:all": "npm run eval:crypto && npm run eval:attack && npm run eval:latency && npm run eval:load",
+    "mfa:enable": "node scripts/enable-mfa.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -26,6 +27,7 @@
     "passport": "^0.7.0",
     "passport-local": "^1.0.0",
     "socket.io": "^4.6.1",
+    "socket.io-client": "^4.8.3",
     "speakeasy": "^2.0.0",
     "uuid": "^9.0.1"
   },

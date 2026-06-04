@@ -27,7 +27,9 @@ This guide outlines exactly what has been completed, how to set up and run the e
 
 ### Module 3: Sockets and Shared Contracts (Complete)
 * **`sockets/index.js`**: Configures the Socket.io WebSocket server, validates JWT tokens during the connection handshake, tracks active user sessions, joins personal communication rooms (`user:{userId}`), and manages the administrative channel (`admin`).
-* **`routes/simulate.js`**: Implements simulation pathways for testing SOC dashboard interactions (supporting `mitm`, `replay`, `tamper`, and `bruteforce` attack models).
+* **`routes/simulate.js`**: Admin SOC simulation — all 6 attack types plus `POST /api/simulate/demo-all`.
+* **`routes/demo.js`**: Authenticated live demos from Chat (brute force, unknown device, session hijack).
+* **`services/geolocation.js`**: IP lookup + GPS socket updates for the session map.
 
 ---
 
@@ -146,8 +148,8 @@ Your dashboard and simulator panel will consume endpoints and live websocket soc
    * To subscribe to the administrative threat logs and traffic dashboard feed, emit `'admin:join'` right after the socket connects.
    * Listen to the following live updates:
      * `threat:detected`: Receives a payload containing `{ id, type, severity, sourceIp, userId, timestamp, blocked }`. Slide this into your `ThreatFeed` with Framer Motion and update your `SYSTEM SECURE` header status.
-     * `user:connected` & `user:disconnected`: Dynamic updates for your active users panel showing active connection timestamps.
-     * `message:sent`: Receives `{ from, to, timestamp }`. Log this logline inside your monochrome `PacketLog` terminal console widget.
+     * `user:connected`, `user:geo-updated` & `user:disconnected`: Session map and active user list.
+     * `packet:logged`: Encrypted traffic preview for `PacketLog` (ciphertext/nonce previews — no plaintext).
 
 2. **HTTP Data Polling**:
    * **Threat Chart**: Fetch history and poll stats from `GET /api/threats/stats` to update your live Recharts dashboard.
@@ -155,13 +157,11 @@ Your dashboard and simulator panel will consume endpoints and live websocket soc
    * **User Inventory**: Extract online active details from `GET /api/users/active` to map active encryption fingerprints.
 
 3. **Attack Simulator Integration**:
-   * Bind your four simulator buttons to execute a POST request to:
-     ```text
-     POST /api/simulate/:attackType
-     ```
-     *(Where `:attackType` is `mitm`, `replay`, `tamper`, or `bruteforce`)*
-   * The backend database will save the simulated threat and broadcast `threat:detected` automatically, updating your dashboard in real-time.
+   * SOC lab: `POST /api/simulate/:attackType` — `mitm`, `replay`, `tamper`, `bruteforce`, `unknown-device`, `session-hijack`.
+   * Batch demo: `POST /api/simulate/demo-all` (admin).
+   * Chat live lab: `POST /api/demo/live/brute-force`, `unknown-device`, `session-hijack` plus socket replay/tamper/MITM from the client.
+   * See **[DEMO.md](./DEMO.md)** for the viva walkthrough and **[PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md)** for file layout.
 
 ---
 
-Every component of this backend has been developed modularly and thoroughly validated. You are fully unblocked and ready to assemble the final E2E platform.
+Every component of this backend has been developed modularly and thoroughly validated. Use `npm run dev` (backend + frontend) with MongoDB and Redis for the full demo.

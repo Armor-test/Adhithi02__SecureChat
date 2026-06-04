@@ -9,6 +9,26 @@ const router = express.Router();
 // All routes are protected
 router.use(authMiddleware);
 
+// ─── GET /api/users/me ──────────────────────────────────────────────────────
+router.get('/me', async (req, res) => {
+  try {
+    return res.json({
+      success: true,
+      user: {
+        id: req.user._id.toString(),
+        username: req.user.username,
+        email: req.user.email,
+        role: req.user.role,
+      },
+    });
+  } catch (err) {
+    console.error('Get me error:', err.message);
+    return res.status(500).json({
+      error: { code: 'SERVER_ERROR', message: 'Failed to fetch profile.', status: 500 },
+    });
+  }
+});
+
 // ─── PUT /api/users/me/keys ─────────────────────────────────────────────────
 // Called by client immediately after login key generation.
 // Old public key is replaced — messages encrypted to the old key
@@ -69,7 +89,7 @@ router.put('/me/keys', async (req, res) => {
 });
 
 // ─── GET /api/users/active ──────────────────────────────────────────────────
-// Used by SOC dashboard to display currently connected users.
+// Online users for chat contact list (any authenticated user).
 router.get('/active', async (req, res) => {
   try {
     const activeMap = getActiveUsers();
@@ -100,6 +120,12 @@ router.get('/active', async (req, res) => {
         fingerprint: keyFingerprint,
         keyFingerprint,
         connectedAt: info.connectedAt || '',
+        lat: info.lat ?? null,
+        lng: info.lng ?? null,
+        city: info.city || '',
+        country: info.country || '',
+        geoSource: info.geoSource || null,
+        region: info.region || '',
       });
     }
 

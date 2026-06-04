@@ -17,6 +17,7 @@ const messagesRoutes = require('./routes/messages');
 const threatsRoutes = require('./routes/threats');
 const usersRoutes = require('./routes/users');
 const simulateRoutes = require('./routes/simulate');
+const demoRoutes = require('./routes/demo');
 
 const app = express();
 const server = http.createServer(app);
@@ -34,6 +35,7 @@ app.use('/api/messages', messagesRoutes);
 app.use('/api/threats', threatsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/simulate', simulateRoutes);
+app.use('/api/demo', demoRoutes);
 
 // ─── Health check ───────────────────────────────────────────────────────────
 app.get('/health', (req, res) => res.json({ status: 'ok' }));

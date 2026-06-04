@@ -8,9 +8,11 @@
 import toast from 'react-hot-toast';
 import { getOwnKeys, getContactKey, setContactKey } from '../crypto/keyStore.js';
 import { generateAESKey, encryptMessage, decryptMessage, exportRawKey, importRawKey } from '../crypto/aes.js';
-import { encryptAESKey, decryptAESKey } from '../crypto/rsa.js';
+import { encryptAESKey, decryptAESKey, generateKeyPair } from '../crypto/rsa.js';
+import { tamperCiphertext } from '../crypto/utils.js';
 import { signMessage, verifySignature } from '../crypto/signatures.js';
 import { generateNonce } from '../crypto/utils.js';
+import { packSecurePayload, unpackSecurePayload } from '../utils/classification.js';
 import { api } from './api.js';
 import { importPublicKey } from '../crypto/rsa.js';
 import { importSigningPublicKey } from '../crypto/signatures.js';
@@ -42,13 +44,14 @@ async function fetchContactKeys(userId) {
   }
 }
 
+function tamperSignature(signatureBase64) {
+  return tamperCiphertext(signatureBase64);
+}
+
 /**
- * Encrypt and send a message via Socket.io.
- * @param {string} to - recipient userId
- * @param {string} plaintext
- * @returns {Promise<object>} encrypted payload (for demo display)
+ * Build encrypted wire payload (does not send).
  */
-export async function sendMessage(to, plaintext) {
+export async function buildEncryptedPayload(to, plaintext, classification = 'UNCLASSIFIED') {
   const own = getOwnKeys();
   if (!own) {
     throw new Error('No encryption keys in memory. Register from this browser session.');
@@ -59,33 +62,111 @@ export async function sendMessage(to, plaintext) {
     throw new Error('Recipient public key unavailable.');
   }
 
+  const secureBody = packSecurePayload(plaintext, classification);
   const aesKey = await generateAESKey();
-  const { ciphertext, iv } = await encryptMessage(plaintext, aesKey);
+  const { ciphertext, iv } = await encryptMessage(secureBody, aesKey);
   const rawAes = await exportRawKey(aesKey);
   const encryptedAESKey = await encryptAESKey(rawAes, contact.rsaPublicKey);
-  const signature = await signMessage(plaintext, own.privateSigningKey);
+  const signature = await signMessage(secureBody, own.privateSigningKey);
   const nonce = generateNonce();
 
-  const payload = {
+  return {
     to,
     ciphertext,
     iv,
     encryptedAESKey,
     signature,
     nonce,
+    plaintext,
+    classification,
   };
+}
 
+/** Emit payload on the socket relay (live wire). */
+export function emitMessagePayload(payload) {
   const socket = getSocket();
   if (!socket?.connected) {
     throw new Error('Socket not connected — cannot relay encrypted message.');
   }
   socket.emit('message:send', payload);
+}
+
+/**
+ * Encrypt and send a message via Socket.io.
+ */
+export async function sendMessage(to, plaintext, classification = 'UNCLASSIFIED') {
+  const built = await buildEncryptedPayload(to, plaintext, classification);
+  const { plaintext: pt, classification: cl, ...payload } = built;
+  emitMessagePayload(payload);
 
   return {
     ...payload,
     timestamp: new Date().toISOString(),
-    plaintext,
+    plaintext: pt,
+    classification: cl,
   };
+}
+
+/** Re-send the exact same packet (same nonce) — live replay attack demo. */
+export function replayMessagePayload(payload) {
+  if (!payload?.to || !payload?.nonce) {
+    throw new Error('No prior message to replay. Send a normal message first.');
+  }
+  emitMessagePayload({
+    to: payload.to,
+    ciphertext: payload.ciphertext,
+    iv: payload.iv,
+    encryptedAESKey: payload.encryptedAESKey,
+    signature: payload.signature,
+    nonce: payload.nonce,
+  });
+  return payload;
+}
+
+/** Send with corrupted signature or ciphertext — recipient verifies & reports tamper. */
+export async function sendTamperedMessage(
+  to,
+  plaintext,
+  classification = 'UNCLASSIFIED',
+  mode = 'signature'
+) {
+  const built = await buildEncryptedPayload(to, plaintext, classification);
+  const { plaintext: _pt, classification: _cl, ...payload } = built;
+
+  if (mode === 'ciphertext') {
+    payload.ciphertext = tamperCiphertext(payload.ciphertext);
+  } else {
+    payload.signature = tamperSignature(payload.signature);
+  }
+
+  emitMessagePayload(payload);
+  return payload;
+}
+
+/**
+ * Encrypt with a substituted RSA public key (MITM) then restore real contact key.
+ */
+export async function sendMitmMessage(to, plaintext, classification = 'UNCLASSIFIED') {
+  const contact = await fetchContactKeys(to);
+  const attackerPair = await generateKeyPair();
+
+  setContactKey(to, {
+    rsaPublicKey: attackerPair.publicKey,
+    signingPublicKey: contact?.signingPublicKey || null,
+  });
+
+  try {
+    const built = await buildEncryptedPayload(
+      to,
+      `[MITM DEMO] ${plaintext}`,
+      classification
+    );
+    const { plaintext: _pt, classification: _cl, ...payload } = built;
+    emitMessagePayload(payload);
+    return payload;
+  } finally {
+    setContactKey(to, contact);
+  }
 }
 
 /**
@@ -102,16 +183,20 @@ export async function receiveMessage(payload) {
   const { from, ciphertext, iv, encryptedAESKey, signature, timestamp } = payload;
 
   let plaintext = '[decryption failed]';
+  let classification = 'UNCLASSIFIED';
   let verified = false;
 
   try {
     const rawAes = await decryptAESKey(encryptedAESKey, own.privateKey);
     const aesKey = await importRawKey(rawAes);
-    plaintext = await decryptMessage(ciphertext, iv, aesKey);
+    const decryptedRaw = await decryptMessage(ciphertext, iv, aesKey);
+    const unpacked = unpackSecurePayload(decryptedRaw);
+    plaintext = unpacked.body;
+    classification = unpacked.classification;
 
     const contact = await fetchContactKeys(from);
     if (contact?.signingPublicKey && signature) {
-      verified = await verifySignature(plaintext, signature, contact.signingPublicKey);
+      verified = await verifySignature(decryptedRaw, signature, contact.signingPublicKey);
       if (!verified) {
         toast.error('⚠ TAMPER DETECTED — Signature verification failed!', {
           duration: 6000,
@@ -137,6 +222,7 @@ export async function receiveMessage(payload) {
 
   return {
     plaintext,
+    classification,
     verified,
     from,
     timestamp,

@@ -40,8 +40,6 @@ async function emit({ type, severity, sourceIp = 'unknown', userId = null, metad
 
   if (io) {
     io.to('admin').emit('threat:detected', payload);
-    // Also emit globally for demo purposes so dashboard works without admin role
-    io.emit('threat:detected', payload);
   }
 
   return log;

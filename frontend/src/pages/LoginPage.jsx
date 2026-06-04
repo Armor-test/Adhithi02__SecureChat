@@ -1,25 +1,48 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext.jsx';
-import { api, setAuthToken, getDeviceFingerprint } from '../services/api.js';
+import { api, setAuthToken, setRefreshToken, getDeviceFingerprint } from '../services/api.js';
 import { initSession, clearSession } from '../crypto/keyStore.js';
 
 export default function LoginPage() {
   const [mode, setMode] = useState('login');
   const [loading, setLoading] = useState(false);
-  const { loginSuccess, registerSuccess } = useAuth();
+  const [mfaPending, setMfaPending] = useState(null);
+  const { loginSuccess, registerSuccess, isAuthenticated, user, bootstrapping } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const skipRedirectRef = useRef(false);
+
+  useEffect(() => {
+    if (location.state?.loggedOut) {
+      skipRedirectRef.current = true;
+      navigate('/', { replace: true, state: {} });
+      return;
+    }
+    if (skipRedirectRef.current) return;
+    if (!bootstrapping && isAuthenticated && user) {
+      navigate(user.role === 'admin' ? '/dashboard' : '/chat', { replace: true });
+    }
+  }, [bootstrapping, isAuthenticated, user, navigate, location.state]);
   const { register: formRegister, handleSubmit, formState: { errors } } = useForm();
 
   async function establishSession(authData, { unknownDevice = false } = {}) {
     setAuthToken(authData.token);
+    if (authData.refreshToken) setRefreshToken(authData.refreshToken);
+
+    const sessionPayload = {
+      token: authData.token,
+      refreshToken: authData.refreshToken,
+      user: authData.user,
+      unknownDevice,
+    };
 
     if (mode === 'register') {
-      registerSuccess({ token: authData.token, user: authData.user });
+      registerSuccess(sessionPayload);
     } else {
-      loginSuccess({ token: authData.token, user: authData.user, unknownDevice });
+      loginSuccess(sessionPayload);
     }
 
     const keys = await initSession();
@@ -53,6 +76,23 @@ export default function LoginPage() {
         );
       }
 
+      if (authData.requiresMFA && !authData.token) {
+        setMfaPending({
+          userId: authData.userId,
+          user: authData.user,
+          unknownDevice: authData.unknownDevice ?? false,
+          otpDeliveryHint: authData.otpDeliveryHint || 'Check your email for the 6-digit code.',
+        });
+        const isDevAdmin = (authData.user?.email || '').includes('@securechat.local');
+        toast(
+          isDevAdmin
+            ? 'OTP printed in the backend terminal (admin has no real inbox)'
+            : 'Verification code sent to your email',
+          { duration: 8000, icon: isDevAdmin ? '🖥️' : '📧' }
+        );
+        return;
+      }
+
       const unknownDevice = authData.unknownDevice ?? false;
 
       if (unknownDevice) {
@@ -66,13 +106,112 @@ export default function LoginPage() {
       const ready = await establishSession(authData, { unknownDevice });
       if (!ready) return;
 
+      if (authData.mfaEnabled) {
+        toast('MFA is enabled for new accounts — check email on each login', { duration: 6000 });
+      }
+
       toast.success('Session keys generated — forward secrecy active');
-      navigate('/chat');
+      if (mode === 'register') {
+        toast(
+          authData.user?.role === 'admin'
+            ? 'Admin account — SOC dashboard available'
+            : 'Registered as user — use admin@securechat.local for SOC dashboard',
+          { duration: 7000, icon: 'ℹ️' }
+        );
+      }
+      navigate(authData.user?.role === 'admin' ? '/dashboard' : '/chat');
     } catch (err) {
       toast.error(err.message);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function onVerifyOtp(otp) {
+    if (!mfaPending) return;
+    setLoading(true);
+    try {
+      const authData = await api.verifyOtp(mfaPending.userId, otp.trim());
+
+      const unknownDevice = mfaPending.unknownDevice;
+      if (unknownDevice) {
+        toast('⚠ Unknown device detected', {
+          icon: '🔐',
+          duration: 8000,
+          style: { background: '#422006', color: '#fbbf24' },
+        });
+      }
+
+      const ready = await establishSession(authData, { unknownDevice });
+      if (!ready) return;
+
+      setMfaPending(null);
+      toast.success('MFA verified — session established');
+      navigate(authData.user?.role === 'admin' ? '/dashboard' : '/chat');
+    } catch (err) {
+      toast.error(err.message || 'Invalid verification code');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (bootstrapping) {
+    return (
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
+        <p className="text-xs font-mono text-green-600 animate-pulse">Loading…</p>
+      </div>
+    );
+  }
+
+  if (mfaPending) {
+    return (
+      <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4">
+        <Toaster position="top-right" />
+        <div className="w-full max-w-md border border-cyan-900/40 bg-gray-900/80 rounded-xl p-8">
+          <h1 className="text-lg font-mono text-cyan-400 tracking-widest mb-2">EMAIL VERIFICATION</h1>
+          <p className="text-xs font-mono text-gray-500 mb-4">
+            Account: <span className="text-gray-400">{mfaPending.user?.email || mfaPending.user?.username}</span>
+          </p>
+          <p className="text-xs font-mono text-amber-500/90 mb-6 leading-relaxed border border-amber-900/40 bg-amber-950/30 rounded p-3">
+            {mfaPending.otpDeliveryHint ||
+              'Enter the 6-digit code from your email or the backend terminal.'}
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const otp = e.target.otp.value;
+              onVerifyOtp(otp);
+            }}
+            className="space-y-4"
+          >
+            <input
+              name="otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={8}
+              required
+              placeholder="000000"
+              className="w-full bg-gray-950 border border-gray-700 rounded px-3 py-3 font-mono text-center text-lg tracking-[0.4em] focus:border-cyan-600 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-cyan-900/30 border border-cyan-600 text-cyan-400 font-mono uppercase text-sm tracking-widest hover:bg-cyan-900/50 disabled:opacity-50"
+            >
+              {loading ? 'Verifying…' : 'Verify & Continue'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMfaPending(null)}
+              className="w-full py-2 text-xs font-mono text-gray-500 hover:text-gray-300"
+            >
+              ← Back to login
+            </button>
+          </form>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -150,6 +289,10 @@ export default function LoginPage() {
 
         <p className="text-[10px] text-gray-600 font-mono mt-6 text-center leading-relaxed">
           Fresh RSA + ECDSA keys on every login · Private keys never leave memory
+          <br />
+          MFA via email when SMTP is configured in backend .env
+          <br />
+          <span className="text-cyan-800">SOC dashboard → admin@securechat.local (seeded admin)</span>
         </p>
       </div>
     </div>

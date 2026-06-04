@@ -7,10 +7,12 @@ import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
 import { getAuthToken } from './services/api.js';
 import { receiveMessage } from './services/messageService.js';
+import { reportSessionLocation } from './utils/shareLocation.js';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
 let socket = null;
+let socketRole = null;
 
 /** @type {((msg: object) => void) | null} */
 let onMessageHandler = null;
@@ -22,18 +24,25 @@ export function getSocket() {
   return socket;
 }
 
-export function connectSocket({ onMessage, onUnknownDevice } = {}) {
+export function connectSocket({ onMessage, onUnknownDevice, role } = {}) {
   if (onMessage) onMessageHandler = onMessage;
   if (onUnknownDevice) onUnknownDeviceHandler = onUnknownDevice;
+  if (role) socketRole = role;
 
   const token = getAuthToken();
+  const effectiveRole = role || socketRole;
 
   if (!token) {
     console.warn('[SecureChat] No auth token found. Socket not connected.');
     return null;
   }
 
-  if (socket?.connected) return socket;
+  if (socket?.connected) {
+    if (effectiveRole === 'admin') {
+      socket.emit('admin:join');
+    }
+    return socket;
+  }
 
   if (!socket) {
     socket = io(SOCKET_URL, {
@@ -43,6 +52,11 @@ export function connectSocket({ onMessage, onUnknownDevice } = {}) {
 
     socket.on('connect', () => {
       console.log('[SecureChat] Socket connected — relay only, E2E in browser');
+      if (effectiveRole === 'admin') {
+        socket.emit('admin:join');
+      }
+      // Real location for SOC map (browser will prompt once for permission)
+      reportSessionLocation();
     });
 
     socket.on('connect_error', (err) => {
@@ -63,27 +77,17 @@ export function connectSocket({ onMessage, onUnknownDevice } = {}) {
       }
     });
 
-    socket.on('threat:detected', (threat) => {
-      const severityColors = {
-        critical: '#ef4444',
-        high: '#f97316',
-        medium: '#eab308',
-        low: '#22c55e',
-      };
-
-      toast(
-        `🛡 THREAT: ${threat.type} (${threat.severity}) — ${threat.blocked ? 'BLOCKED' : 'logged'
-        }`,
-        {
-          duration: 8000,
-          style: {
-            background: '#1c1917',
-            color: severityColors[threat.severity] || '#22c55e',
-            border: `1px solid ${severityColors[threat.severity] || '#166534'}`,
-            fontFamily: 'monospace',
-          },
-        }
-      );
+    socket.on('message:rejected', ({ reason, blocked }) => {
+      const label = reason === 'replay-attack' ? 'REPLAY ATTACK' : String(reason || 'REJECTED');
+      toast.error(`⛔ Message blocked — ${label}${blocked ? ' (SOC alerted)' : ''}`, {
+        duration: 7000,
+        style: {
+          background: '#450a0a',
+          color: '#fca5a5',
+          border: '1px solid #ef4444',
+          fontFamily: 'monospace',
+        },
+      });
     });
 
     socket.on('security:unknown-device', ({ fingerprint }) => {
@@ -106,6 +110,10 @@ export function connectSocket({ onMessage, onUnknownDevice } = {}) {
     socket.connect();
   }
 
+  if (effectiveRole === 'admin' && socket.connected) {
+    socket.emit('admin:join');
+  }
+
   return socket;
 }
 
@@ -117,6 +125,7 @@ export function disconnectSocket() {
 
   onMessageHandler = null;
   onUnknownDeviceHandler = null;
+  socketRole = null;
 }
 
 export function setMessageHandler(handler) {
@@ -130,7 +139,7 @@ export function setMessageHandler(handler) {
  */
 const socketClient = {
   on(event, handler) {
-    const s = connectSocket();
+    const s = connectSocket({ role: socketRole });
     if (s) s.on(event, handler);
   },
 

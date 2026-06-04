@@ -11,7 +11,7 @@ const STEPS = [
     { id: 7, label: 'Message decrypted + signature verified', color: '#4ade80', side: 'right' },
 ];
 
-export default function KeyExchangeViz() {
+export default function KeyExchangeViz({ embedded = false }) {
     const [activeStep, setActiveStep] = useState(0);
     const [packetX, setPacketX] = useState(0); // 0→100 percent
 
@@ -44,10 +44,12 @@ export default function KeyExchangeViz() {
 
     return (
         <div className="flex flex-col h-full">
-            <div className="mb-4">
+            {!embedded && (
+              <div className="mb-4">
                 <h2 className="text-xs font-mono tracking-widest text-gray-400 uppercase">Key Exchange Flow</h2>
                 <p className="text-xs font-mono text-gray-600 mt-1">End-to-end encryption visualization</p>
-            </div>
+              </div>
+            )}
 
             {/* Animated packet transit bar */}
             <div className="relative bg-gray-900/60 border border-gray-800 rounded mb-4 h-10 overflow-hidden">

@@ -4,41 +4,32 @@ const jwt = require('jsonwebtoken');
 const speakeasy = require('speakeasy');
 const passport = require('passport');
 const LocalStrategy = require('passport-local').Strategy;
-const nodemailer = require('nodemailer');
 const User = require('../models/User');
 const ThreatLog = require('../models/ThreatLog');
 const threatEngine = require('../services/threatEngine');
 const { getRedis } = require('../services/redis');
+const { sendMfaEmail, isMfaEnabled, isNonDeliverableEmail } = require('../services/mailer');
 const { loginLimiter, registerLimiter } = require('../middleware/rateLimiter');
 const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
 
-async function sendMfaEmail(email, otp) {
-  if (!process.env.SMTP_HOST) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`\n[DEV MODE] SMTP missing. OTP for ${email}: ${otp}\n`);
-      return;
-    }
-    throw new Error('SMTP not configured');
-  }
+async function issueSession(user, req) {
+  const token = jwt.sign(
+    { id: user._id, username: user.username, role: user.role },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+  );
 
-  const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: parseInt(process.env.SMTP_PORT, 10) || 587,
-    secure: process.env.SMTP_PORT === '465',
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
-    },
-  });
+  const refreshToken = jwt.sign({ id: user._id }, process.env.REFRESH_SECRET, { expiresIn: '7d' });
 
-  await transporter.sendMail({
-    from: process.env.SMTP_FROM || '"SecureChat" <noreply@securechat.local>',
-    to: email,
-    subject: 'Your SecureChat Login OTP',
-    text: `Your OTP for login is: ${otp}. It will expire in 5 minutes.`,
-  });
+  const redis = getRedis();
+  await redis.setex(`session:${user._id}`, 24 * 60 * 60, token);
+  await redis.setex(`refresh:${user._id}`, 7 * 24 * 60 * 60, refreshToken);
+  await threatEngine.bindSessionIp(user._id.toString(), req.ip);
+  await threatEngine.resetFailCount(req.ip);
+
+  return { token, refreshToken };
 }
 
 passport.use(
@@ -108,33 +99,31 @@ router.post('/register', registerLimiter, async (req, res) => {
     const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(password, salt);
 
+    const mfaOn = isMfaEnabled();
+    let totpSecret = null;
+    if (mfaOn) {
+      const secret = speakeasy.generateSecret({
+        name: `SecureChat (${email.toLowerCase()})`,
+        length: 20,
+      });
+      totpSecret = secret.base32;
+    }
+
     const user = await User.create({
       username,
       email: email.toLowerCase(),
       passwordHash,
       salt,
+      totpSecret,
     });
 
-    const token = jwt.sign(
-      { id: user._id, username: user.username, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
-    );
-
-    const refreshToken = jwt.sign(
-      { id: user._id },
-      process.env.REFRESH_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    const redis = getRedis();
-    await redis.setex(`session:${user._id}`, 24 * 60 * 60, token);
-    await redis.setex(`refresh:${user._id}`, 7 * 24 * 60 * 60, refreshToken);
+    const { token, refreshToken } = await issueSession(user, req);
 
     return res.json({
       success: true,
       token,
       refreshToken,
+      mfaEnabled: mfaOn,
       user: {
         id: user._id.toString(),
         username: user.username,
@@ -212,27 +201,6 @@ router.post('/login', loginLimiter, (req, res, next) => {
         await user.save();
       }
 
-      // Sign tokens
-      const token = jwt.sign(
-        { id: user._id, username: user.username, role: user.role },
-        process.env.JWT_SECRET,
-        { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
-      );
-
-      const refreshToken = jwt.sign(
-        { id: user._id },
-        process.env.REFRESH_SECRET,
-        { expiresIn: '7d' }
-      );
-
-      // Store tokens in Redis
-      const redis = getRedis();
-      await redis.setex(`session:${user._id}`, 24 * 60 * 60, token);
-      await redis.setex(`refresh:${user._id}`, 7 * 24 * 60 * 60, refreshToken);
-
-      // Bind session IP
-      await threatEngine.bindSessionIp(user._id.toString(), req.ip);
-
       const requiresMFA = !!user.totpSecret;
 
       if (requiresMFA) {
@@ -242,17 +210,42 @@ router.post('/login', loginLimiter, (req, res, next) => {
         } catch (emailErr) {
           console.error('Failed to send MFA email:', emailErr.message);
           return res.status(500).json({
-            error: { code: 'SERVER_ERROR', message: 'Failed to send OTP email. Please ensure SMTP is configured correctly.', status: 500 },
+            error: {
+              code: 'SERVER_ERROR',
+              message: 'Failed to send OTP email. Check SMTP_* or EMAIL_USER/EMAIL_PASS in .env.',
+              status: 500,
+            },
           });
         }
+
+        await logLoginAttempt({ userId: user._id, ip: req.ip, success: true, reason: 'mfa_pending' });
+
+        // No JWT until OTP is verified — prevents bypassing MFA
+        const otpDeliveryHint = isNonDeliverableEmail(user.email)
+          ? 'This account has no real inbox. Open the terminal where the backend is running (npm run dev) — the 6-digit code is printed there.'
+          : 'Check your email inbox for the 6-digit code.';
+
+        return res.json({
+          requiresMFA: true,
+          userId: user._id.toString(),
+          unknownDevice,
+          otpDeliveryHint,
+          user: {
+            id: user._id.toString(),
+            username: user.username,
+            email: user.email,
+            role: user.role,
+          },
+        });
       }
 
+      const { token, refreshToken } = await issueSession(user, req);
       await logLoginAttempt({ userId: user._id, ip: req.ip, success: true, reason: 'ok' });
 
       return res.json({
         token,
         refreshToken,
-        requiresMFA,
+        requiresMFA: false,
         unknownDevice,
         user: {
           id: user._id.toString(),
@@ -302,13 +295,19 @@ router.post('/verify-otp', async (req, res) => {
       });
     }
 
-    const token = jwt.sign(
-      { id: user._id, username: user.username, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
-    );
+    const { token, refreshToken } = await issueSession(user, req);
 
-    return res.json({ token, verified: true });
+    return res.json({
+      token,
+      refreshToken,
+      verified: true,
+      user: {
+        id: user._id.toString(),
+        username: user.username,
+        email: user.email,
+        role: user.role,
+      },
+    });
   } catch (err) {
     console.error('OTP verify error:', err.message);
     return res.status(500).json({

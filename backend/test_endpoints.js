@@ -114,7 +114,12 @@ async function runTests() {
       },
     });
     if (res.status === 200) {
-      token = res.body.token; // Refresh token in case register returned a different claims token
+      if (res.body.requiresMFA && !res.body.token) {
+        console.log(`⚠️  [3/11] Login: MFA required — using register token for non-SOC steps`);
+        console.log(`         (Disable MFA for test user or set MFA_ENABLED=false in .env)`);
+      } else {
+        token = res.body.token;
+      }
       console.log(`✅ [3/11] Login: POST /api/auth/login | Status: ${res.status}`);
       console.log(`         Requires MFA:`, res.body.requiresMFA, '| Unknown Device:', res.body.unknownDevice);
     } else {
@@ -125,12 +130,33 @@ async function runTests() {
     console.error(`❌ [3/11] Login failed:`, err.message);
   }
 
-  const authHeaders = { Authorization: `Bearer ${token}` };
+  let adminToken = '';
+  const adminEmail = process.env.ADMIN_EMAIL || 'admin@securechat.local';
+  const adminPassword = process.env.ADMIN_SEED_PASSWORD || 'Admin@1234';
 
-  // Step 3: Get Active Users
+  try {
+    const adminLogin = await request(`${API_URL}/auth/login`, {
+      method: 'POST',
+      headers: { 'X-Device-Fingerprint': 'test-suite-admin' },
+      body: { email: adminEmail, password: adminPassword },
+    });
+    if (adminLogin.status === 200 && adminLogin.body.token) {
+      adminToken = adminLogin.body.token;
+      console.log(`✅ [3b] Admin login for SOC tests | MFA: ${adminLogin.body.requiresMFA}`);
+    } else if (adminLogin.body?.requiresMFA) {
+      console.log(`⚠️  [3b] Admin MFA pending — SOC steps (8–10) need TEST_ADMIN_OTP or npm run mfa:enable skip`);
+    }
+  } catch (err) {
+    console.log(`⚠️  [3b] Admin login skipped:`, err.message);
+  }
+
+  const authHeaders = { Authorization: `Bearer ${token}` };
+  const adminHeaders = adminToken ? { Authorization: `Bearer ${adminToken}` } : authHeaders;
+
+  // Step 3: Get Active Users (admin)
   try {
     const res = await request(`${API_URL}/users/active`, {
-      headers: authHeaders,
+      headers: adminHeaders,
     });
     if (res.status === 200) {
       console.log(`✅ [4/11] Active Users: GET /api/users/active | Status: ${res.status}`);
@@ -203,10 +229,10 @@ async function runTests() {
     console.error(`❌ [7/11] Get Messages failed:`, err.message);
   }
 
-  // Step 7: Get Threats Recent
+  // Step 7: Get Threats Recent (admin)
   try {
     const res = await request(`${API_URL}/threats/recent`, {
-      headers: authHeaders,
+      headers: adminHeaders,
     });
     if (res.status === 200) {
       console.log(`✅ [8/11] Recent Threats: GET /api/threats/recent | Status: ${res.status}`);
@@ -219,10 +245,10 @@ async function runTests() {
     console.error(`❌ [8/11] Recent Threats failed:`, err.message);
   }
 
-  // Step 8: Get Threat Stats
+  // Step 8: Get Threat Stats (admin)
   try {
     const res = await request(`${API_URL}/threats/stats`, {
-      headers: authHeaders,
+      headers: adminHeaders,
     });
     if (res.status === 200) {
       console.log(`✅ [9/11] Threat Stats: GET /api/threats/stats | Status: ${res.status}`);
@@ -235,11 +261,11 @@ async function runTests() {
     console.error(`❌ [9/11] Threat Stats failed:`, err.message);
   }
 
-  // Step 9: Simulate Attack
+  // Step 9: Simulate Attack (admin)
   try {
     const res = await request(`${API_URL}/simulate/mitm`, {
       method: 'POST',
-      headers: authHeaders,
+      headers: adminHeaders,
     });
     if (res.status === 200) {
       console.log(`✅ [10/11] Simulate Attack: POST /api/simulate/:attackType | Status: ${res.status}`);
